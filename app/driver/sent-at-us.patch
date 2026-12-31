@@ -1,0 +1,418 @@
+diff --git a/libs/cua-driver/contract/manifest.json b/libs/cua-driver/contract/manifest.json
+index 36c76beb7..2fe5df356 100644
+--- a/libs/cua-driver/contract/manifest.json
++++ b/libs/cua-driver/contract/manifest.json
+@@ -290,6 +290,13 @@
+             ],
+             "type": "string"
+           },
++          "sent_at_us": {
++            "minimum": 0,
++            "type": [
++              "integer",
++              "null"
++            ]
++          },
+           "summary": {
+             "type": [
+               "string",
+@@ -743,6 +750,13 @@
+             ],
+             "type": "string"
+           },
++          "sent_at_us": {
++            "minimum": 0,
++            "type": [
++              "integer",
++              "null"
++            ]
++          },
+           "summary": {
+             "type": [
+               "string",
+@@ -2043,6 +2057,13 @@
+             ],
+             "type": "string"
+           },
++          "sent_at_us": {
++            "minimum": 0,
++            "type": [
++              "integer",
++              "null"
++            ]
++          },
+           "summary": {
+             "type": [
+               "string",
+@@ -2306,6 +2327,13 @@
+             ],
+             "type": "string"
+           },
++          "sent_at_us": {
++            "minimum": 0,
++            "type": [
++              "integer",
++              "null"
++            ]
++          },
+           "summary": {
+             "type": [
+               "string",
+@@ -3463,6 +3491,13 @@
+             ],
+             "type": "string"
+           },
++          "sent_at_us": {
++            "minimum": 0,
++            "type": [
++              "integer",
++              "null"
++            ]
++          },
+           "summary": {
+             "type": [
+               "string",
+@@ -3759,6 +3794,13 @@
+             ],
+             "type": "string"
+           },
++          "sent_at_us": {
++            "minimum": 0,
++            "type": [
++              "integer",
++              "null"
++            ]
++          },
+           "summary": {
+             "type": [
+               "string",
+@@ -4102,6 +4144,13 @@
+             ],
+             "type": "string"
+           },
++          "sent_at_us": {
++            "minimum": 0,
++            "type": [
++              "integer",
++              "null"
++            ]
++          },
+           "summary": {
+             "type": [
+               "string",
+@@ -4444,6 +4493,13 @@
+             ],
+             "type": "string"
+           },
++          "sent_at_us": {
++            "minimum": 0,
++            "type": [
++              "integer",
++              "null"
++            ]
++          },
+           "summary": {
+             "type": [
+               "string",
+diff --git a/libs/cua-driver/rust/crates/cua-driver-contract/src/outputs.rs b/libs/cua-driver/rust/crates/cua-driver-contract/src/outputs.rs
+index d1e0901bb..cdbe0c51f 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-contract/src/outputs.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-contract/src/outputs.rs
+@@ -689,6 +689,15 @@ pub struct ActionResult {
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     #[uniffi(default = None)]
+     pub committed: Option<ActionCommit>,
++    /// When a click's input was sent: right before the first mouse-down at the
++    /// target, or before the accessibility action that stood in for it. Not
++    /// proof that the app handled it. Microseconds on the host's monotonic
++    /// clock; on macOS that is `CLOCK_UPTIME_RAW` (`mach_absolute_time`), the
++    /// clock of `CGEvent` timestamps and ScreenCaptureKit frames. Absent when
++    /// the driver does not know the time; it is never estimated.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    #[uniffi(default = None)]
++    pub sent_at_us: Option<u64>,
+     /// What to do next, in one short sentence. Present when the effect is
+     /// `unverifiable` or `suspected_noop`, so an unconfirmed action points at
+     /// the next step instead of leaving the agent to guess. Also carries a
+@@ -879,6 +888,7 @@ mod tests {
+             hint: None,
+             next_call: None,
+             committed: None,
++            sent_at_us: None,
+         }
+     }
+ 
+@@ -985,6 +995,7 @@ mod tests {
+                 "hint",
+                 "next_call",
+                 "route",
++                "sent_at_us",
+                 "summary"
+             ]
+         );
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/action_record.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/action_record.rs
+index 20e9cd1c1..35e69b8d3 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/action_record.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/action_record.rs
+@@ -206,6 +206,8 @@ pub struct ActionExecutionRecord {
+     /// Value-setting actions only: what was observed of the app's own
+     /// end-of-edit for the written value.
+     pub committed: Option<cua_driver_contract::ActionCommit>,
++    /// Clicks only: see [`cua_driver_contract::ActionResult::sent_at_us`].
++    pub sent_at_us: Option<u64>,
+ }
+ 
+ impl ActionExecutionRecord {
+@@ -227,6 +229,7 @@ impl ActionExecutionRecord {
+             detail: None,
+             refusal: None,
+             committed: None,
++            sent_at_us: None,
+         }
+     }
+ 
+@@ -307,6 +310,7 @@ impl ActionExecutionRecord {
+             hint: None,
+             next_call: None,
+             committed: self.committed,
++            sent_at_us: self.sent_at_us,
+         })
+     }
+ 
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/desktop_state.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/desktop_state.rs
+index 16a80ea34..641f15e0f 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/desktop_state.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/desktop_state.rs
+@@ -21,7 +21,10 @@ pub use machine::{
+     Window,
+ };
+ use std::future::Future;
+-use std::sync::{Arc, OnceLock};
++use std::sync::{
++    atomic::{AtomicU64, Ordering},
++    Arc, OnceLock,
++};
+ pub use undo::{UndoWatch, Undone};
+ 
+ /// The host selects the desktop policy once for a request. A per-action
+@@ -86,6 +89,8 @@ pub struct Dispatch {
+     pub(crate) window_report: Option<Arc<crate::window_observation::WindowReport>>,
+     pub(crate) wait: crate::post_action_wait::PostActionWait,
+     display_frame: Option<DisplayFrameSlot>,
++    /// When this action's input was sent ([`Self::sending`]); 0 until then.
++    sent_at_us: Option<Arc<AtomicU64>>,
+ }
+ 
+ impl Dispatch {
+@@ -149,9 +154,29 @@ impl Dispatch {
+     }
+     pub(crate) fn for_target(mut self, target: Window) -> Self {
+         self.target = target;
++        self.sent_at_us = Some(Arc::default());
+         self
+     }
+ 
++    /// Native code is about to hand over the event or accessibility action
++    /// that is this action's input, not one that only primes the target. An
++    /// action that falls back to another input calls this again, so the time
++    /// kept is that of the input it ended with.
++    pub fn sending() {
++        let slot = CURRENT.try_with(|d| d.sent_at_us.clone()).ok().flatten();
++        if let (Some(slot), Some(now)) = (slot, host_clock_us()) {
++            slot.store(now, Ordering::Release);
++        }
++    }
++
++    pub(crate) fn sent_at_us() -> Option<u64> {
++        CURRENT
++            .try_with(|d| d.sent_at_us.as_ref().map(|at| at.load(Ordering::Acquire)))
++            .ok()
++            .flatten()
++            .filter(|&at| at != 0)
++    }
++
+     /// One event from the immediately preceding action by this caller.
+     /// Adapters may enrich a matching open from their authorized window
+     /// list, separately from evidence for the current action.
+@@ -195,6 +220,23 @@ impl Dispatch {
+     }
+ }
+ 
++/// The monotonic clock another process on this machine can read too.
++#[cfg(target_os = "macos")]
++fn host_clock_us() -> Option<u64> {
++    let mut now = libc::timespec {
++        tv_sec: 0,
++        tv_nsec: 0,
++    };
++    let read = unsafe { libc::clock_gettime(libc::CLOCK_UPTIME_RAW, &mut now) } == 0;
++    read.then(|| now.tv_sec as u64 * 1_000_000 + now.tv_nsec as u64 / 1_000)
++}
++
++/// No clock is documented for this platform yet, so no time is reported.
++#[cfg(not(target_os = "macos"))]
++fn host_clock_us() -> Option<u64> {
++    None
++}
++
+ /// Like spawn_blocking, retaining request identity and lane ownership.
+ pub fn spawn_blocking<T: Send + 'static>(
+     work: impl FnOnce() -> T + Send + 'static,
+@@ -224,3 +266,31 @@ mod display_frame_tests {
+         assert_eq!(Dispatch::take_display_frame(), None);
+     }
+ }
++
++#[cfg(all(test, target_os = "macos"))]
++mod sent_at_tests {
++    use super::{host_clock_us, spawn_blocking, Dispatch, Window};
++
++    #[tokio::test]
++    async fn the_last_input_of_one_action_is_the_time_kept() {
++        Dispatch::sending();
++        assert_eq!(Dispatch::sent_at_us(), None, "outside an action");
++        let action = || Dispatch::default().for_target(Window::default());
++        let (none, first, last, before, after) = action()
++            .scope(async {
++                let none = Dispatch::sent_at_us();
++                spawn_blocking(Dispatch::sending).await.unwrap();
++                let first = Dispatch::sent_at_us().unwrap();
++                std::thread::sleep(std::time::Duration::from_millis(2));
++                let before = host_clock_us().unwrap();
++                spawn_blocking(Dispatch::sending).await.unwrap();
++                let last = Dispatch::sent_at_us().unwrap();
++                (none, first, last, before, host_clock_us().unwrap())
++            })
++            .await;
++        assert_eq!(none, None);
++        assert!(first < before && before <= last && last <= after);
++        let next = action().scope(async { Dispatch::sent_at_us() }).await;
++        assert_eq!(next, None, "an action never inherits another's time");
++    }
++}
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/engine/mod.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/engine/mod.rs
+index a0016f44f..bcf583979 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/engine/mod.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/engine/mod.rs
+@@ -15,6 +15,7 @@ pub(crate) mod launch;
+ pub(crate) mod observe;
+ pub(crate) mod windows;
+ 
++use crate::desktop_state::Dispatch;
+ use crate::{
+     action_record::{ActualDelivery, RequestedDelivery},
+     browser::ProcessFingerprint,
+@@ -157,6 +158,10 @@ impl Said {
+         match done {
+             Ok(mut sent) => {
+                 sent.record.requested_delivery = self.requested;
++                // Only a click says which of its events is its input.
++                if matches!(self.did, Did::Click { .. }) {
++                    sent.record.sent_at_us = Dispatch::sent_at_us();
++                }
+                 Ok(Outcome::Delivered(
+                     self.did,
+                     self.place,
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
+index 70aaba923..0799f8786 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
+@@ -208,6 +208,9 @@ pub fn click(
+     count: usize,
+ ) -> anyhow::Result<()> {
+     for event in click_plan(local, window_height, count) {
++        if event.kind == MouseKind::LeftDown && event.click_count == 1 {
++            cua_driver_core::desktop_state::Dispatch::sending();
++        }
+         post_ns_mouse_event(pid, window_id, screen, event)?;
+         std::thread::sleep(EVENT_GAP);
+     }
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
+index de3daa5ed..b77f77384 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
+@@ -299,6 +299,9 @@ pub(crate) fn click_desktop_with_windows(
+             });
+             let (down, up) = (down?, up?);
+             Dispatch::current().admit()?;
++            if click_state == 1 {
++                Dispatch::sending();
++            }
+             dispatch_mouse_event(PostRoute::Hid, 0, &down);
+             strict_timer::wait(pacing::click_gap());
+             dispatch_mouse_event(PostRoute::Hid, 0, &up);
+@@ -899,6 +902,9 @@ pub fn click_pid(
+         if step.kind != PointerKind::Up {
+             Dispatch::current().admit()?;
+         }
++        if Some(index) == target {
++            Dispatch::sending();
++        }
+         gesture.post(step)?;
+         strict_timer::wait(Duration::from_millis(step.delay_after_ms));
+     }
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/os/click/element.rs b/libs/cua-driver/rust/crates/platform-macos/src/os/click/element.rs
+index 9d643e283..a713e48ae 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/os/click/element.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/os/click/element.rs
+@@ -814,6 +814,7 @@ pub(super) fn focus_text_entry(
+ ) -> anyhow::Result<Clicked> {
+     let (pid, element_ptr) = (click.pid, click.element.as_ptr());
+     let has_focus = |ptr| crate::input::ax_actions::element_has_keyboard_focus(pid, ptr);
++    Dispatch::sending();
+     let focused_by_ax = crate::input::ax_actions::with_confirmed_key_focus(
+         pid,
+         Some(element_ptr),
+@@ -890,6 +891,7 @@ pub(super) fn click_without_press(
+     let element = element_ptr as AXUIElementRef;
+     let plain = click.modifiers.is_empty();
+     if plain {
++        Dispatch::sending();
+         if let Some(selected) = ax_actions::select_nearest_container(element_ptr) {
+             return Ok(Some(selected_container(click, selected).into()));
+         }
+@@ -1082,6 +1084,7 @@ pub(super) fn landed_despite_error(
+         && ensure_sheet_target(&click.element).is_ok()
+         && Dispatch::current().admit().is_ok()
+     {
++        Dispatch::sending();
+         if let Some(selected) = crate::input::ax_actions::select_nearest_container(element_ptr) {
+             return Some(selected_container(click, selected).into());
+         }
+@@ -1192,6 +1195,7 @@ pub(super) fn perform_ax_click(
+     Dispatch::current().admit()?;
+     let wait = AxWait::arm(pid, &[AxSignal::ValueChanged, AxSignal::Title]);
+     let pressed_at = Instant::now();
++    Dispatch::sending();
+     let err = unsafe { perform_action(element, ax_action) };
+     if err != kAXErrorSuccess {
+         let before = BeforePress {
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/os/click/hit_test.rs b/libs/cua-driver/rust/crates/platform-macos/src/os/click/hit_test.rs
+index 3261c5f9a..d9993d51f 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/os/click/hit_test.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/os/click/hit_test.rs
+@@ -21,7 +21,7 @@ use crate::{
+ };
+ use cua_driver_core::{
+     action_record::{ActionTransport, ActualDelivery},
+-    desktop_state::spawn_blocking,
++    desktop_state::{spawn_blocking, Dispatch},
+     os::{DeliveryOutcome, Refusal},
+ };
+ use std::time::Instant;
+@@ -204,6 +204,7 @@ pub(super) fn dispatch_hit_test_target(
+                 _ => None,
+             };
+             let pressed_at = Instant::now();
++            Dispatch::sending();
+             if unsafe { perform_action(*item, "AXPress") } != kAXErrorSuccess {
+                 return None;
+             }
+@@ -213,6 +214,7 @@ pub(super) fn dispatch_hit_test_target(
+             Some(HitTestPress::WebPopupItem { role, unchanged })
+         }
+         HitTestTarget::Element(element) => {
++            Dispatch::sending();
+             let delivered = if focus_only {
+                 crate::input::ax_actions::focus_element(*element as usize).is_ok()
+             } else {

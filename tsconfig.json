@@ -1,0 +1,6 @@
+{
+	"extends": "@celados/harness/tsconfig/bun.json",
+	"compilerOptions": { "allowImportingTsExtensions": true },
+	"include": ["src", "scripts", "*.ts"],
+	"exclude": ["**/node_modules"]
+}

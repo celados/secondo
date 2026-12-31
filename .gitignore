@@ -1,0 +1,8 @@
+node_modules/
+.scratch/
+.agents/worktrees/
+.claude/worktrees/
+.npmrc
+dist/
+.build/
+AGENTS.local.md

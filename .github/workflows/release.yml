@@ -1,0 +1,157 @@
+# Releases secondo when "version" in package.json changes on main: tags v<version>, builds the signed
+# and notarized Secondo.app (the secondo CLI, our cua-driver and Sparkle inside), publishes it to
+# static.celados.com/secondo, where installed apps find it, and attaches it to the GitHub Release with
+# the CLI alone (`secondo`, `secondo.sha256`) for machines that are not Macs.
+# Idempotent: a release is done once a published (non-draft) release exists for
+# the tag; a run that finds a tag without release, or a draft, finishes it.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Releases cut tags: queue them instead of cancelling, so a superseded run
+# never leaves a half-published version.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect-version-bump:
+    if: github.ref == 'refs/heads/main'
+    runs-on: celados-linux
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    outputs:
+      should_release: ${{ steps.version.outputs.should_release }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(jq -r '.version' package.json)
+          tag="v$version"
+          draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null || echo missing)
+          if [ "$draft" = false ]; then should_release=false; else should_release=true; fi
+          echo "version $version, tag $tag, release state: $draft, release: $should_release"
+          {
+            echo "should_release=$should_release"
+            echo "version=$version"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+
+  # On every push: a break found only at the next release has had time to pile up.
+  check:
+    runs-on: celados-linux
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+
+  release:
+    needs: [detect-version-bump, check]
+    if: needs.detect-version-bump.outputs.should_release == 'true'
+    # Signing needs macOS, notarizing needs Xcode, the driver needs Rust: the Mac mini has all three.
+    runs-on: [self-hosted, macOS, ARM64, macmini]
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.detect-version-bump.outputs.version }}
+      TAG: ${{ needs.detect-version-bump.outputs.tag }}
+    steps:
+      # Kept between runs: .build and dist/cua-driver are the cache on this runner's own disk.
+      - uses: actions/checkout@v7
+        with:
+          clean: false
+      - name: Tools on PATH
+        run: printf '%s\n' /opt/homebrew/bin "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: swift test --package-path app
+      - run: scripts/build-driver.sh
+      - name: Signing keychain
+        env:
+          DEVELOPER_ID_CERT_BASE64: ${{ secrets.DEVELOPER_ID_CERT_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+        run: scripts/signing-keychain.sh setup
+      - name: Build, notarize, package
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          NOTARY_KEY_BASE64: ${{ secrets.NOTARY_KEY_BASE64 }}
+          SECONDO_SIGNING_MODE: distribution
+        run: |
+          set -euo pipefail
+          umask 077
+          export NOTARY_KEY_FILE="$RUNNER_TEMP/secondo-notary.p8"
+          base64 --decode <<<"$NOTARY_KEY_BASE64" >"$NOTARY_KEY_FILE"
+          scripts/build-app.sh
+          scripts/package-app.sh
+          test "$(dist/secondo --version)" = "$VERSION"
+          (cd dist && shasum -a 256 secondo >secondo.sha256)
+      - name: Remove the signing material
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/secondo-notary.p8"
+          scripts/signing-keychain.sh cleanup
+      # First: a tag that is on another commit must stop this before any app is offered the update.
+      - name: Ensure release tag exists for the current version
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --tags origin
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            git fetch origin "refs/tags/$TAG:refs/tags/$TAG"
+            tag_sha=$(git rev-list -n 1 "$TAG")
+            if [ "$tag_sha" != "$GITHUB_SHA" ]; then
+              echo "Tag $TAG already exists on $tag_sha, not on $GITHUB_SHA."
+              exit 1
+            fi
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+      # Before the GitHub Release: a published release is what marks this version done, and a rerun
+      # after a failure here must still find it undone.
+      - name: Offer the update
+        env:
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: scripts/publish-r2.sh
+      - name: Create or finish the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(dist/secondo dist/secondo.sha256 dist/secondo-macos.dmg dist/secondo-macos.tar.gz)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+            gh release edit "$TAG" --draft=false
+            exit 0
+          fi
+          gh release create "$TAG" "${files[@]}" \
+            --generate-notes \
+            --target "$GITHUB_SHA" \
+            --title "$TAG"

@@ -1,0 +1,7 @@
+{
+	"$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+	// Started by run.sh, on another Mac.
+	"entry": ["scripts/live/live.ts"],
+	// Called through a union, an interface or a returned promise, which it does not follow.
+	"usedClassMembers": ["on", "close", "type", "waitFor", "drag", "pid"],
+}

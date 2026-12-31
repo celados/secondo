@@ -1,0 +1,5 @@
+#!/bin/sh
+# secondo, on the Bun beside it: a Mac needs none of its own. A .env in the
+# caller's directory is not ours to read.
+here="$(dirname "$(readlink -f "$0")")"
+exec "$here/../Helpers/bun" --no-env-file "$here/secondo.js" "$@"

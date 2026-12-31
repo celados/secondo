@@ -1,0 +1,10 @@
+{
+	"tools": [
+		{
+			"name": "secondo",
+			"method": "app",
+			"verify": "secondo --version",
+			"note": "macOS: /Applications/Secondo.app (https://static.celados.com/secondo/latest.dmg, or this repo's install.sh) owns ~/.local/bin/secondo and updates itself. Opened by a person it walks through Accessibility and Screen Recording; `secondo status` shows both. Elsewhere: install.sh installs the CLI alone, which needs Bun."
+		}
+	]
+}

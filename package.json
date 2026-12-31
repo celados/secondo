@@ -1,0 +1,38 @@
+{
+	"name": "secondo",
+	"version": "0.18.0",
+	"private": true,
+	"description": "Agents and you share one Mac: windows of their own to work in and film, from any agent's shell",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/celados/secondo.git"
+	},
+	"bin": {
+		"secondo": "./dist/secondo"
+	},
+	"type": "module",
+	"scripts": {
+		"start": "bun run build && dist/secondo",
+		"docs": "bun run build && dist/secondo @doc.list",
+		"test": "bun test --parallel=4 --timeout=20000 src",
+		"typecheck": "harness typecheck",
+		"fmt": "vp fmt",
+		"check": "vp check && harness typecheck && fallow dead-code && bun test --parallel=4 --timeout=20000 src",
+		"build": "vp build && chmod +x dist/secondo",
+		"prepare": "vp config"
+	},
+	"dependencies": {
+		"@celados/argc": "^20.0.0",
+		"@modelcontextprotocol/client": "^2.6.0",
+		"@valibot/to-json-schema": "^1.8.0",
+		"valibot": "^1.5.0"
+	},
+	"devDependencies": {
+		"@celados/harness": "^0.3.10",
+		"@types/bun": "^1.4.4",
+		"fallow": "^3.59.1",
+		"tsrs": "^7.1.0",
+		"vite-plus": "^1.12.0"
+	}
+}
