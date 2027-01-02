@@ -370,7 +370,7 @@ test('a pause Secondo.app refuses leaves the take filming', async () => {
 	const { app, recording } = await film()
 	const { request } = app
 	app.request = () => Promise.reject(new Error('no'))
-	expect(recording.pause()).rejects.toThrow('no')
+	await expect(recording.pause()).rejects.toThrow('no')
 	await Bun.sleep(0)
 	app.request = request
 	expect(recording.state).toBe('recording')

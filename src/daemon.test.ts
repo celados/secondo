@@ -62,8 +62,8 @@ test('a session the user ended is said once, also after it was swept', async () 
 			{ op: 'wait', session: 'default', timeoutMs: 100 },
 			new AbortController().signal,
 		)
-	expect(wait()).rejects.toMatchObject({ code: 'STOPPED_BY_USER' })
-	expect(wait()).rejects.toMatchObject({ code: 'NO_SESSION' })
+	await expect(wait()).rejects.toMatchObject({ code: 'STOPPED_BY_USER' })
+	await expect(wait()).rejects.toMatchObject({ code: 'NO_SESSION' })
 })
 
 test('stop does not wait forever for a session that will not close', async () => {

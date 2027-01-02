@@ -18,7 +18,7 @@
 		"test": "bun test --parallel=4 --timeout=20000 src",
 		"typecheck": "harness typecheck",
 		"fmt": "vp fmt",
-		"check": "vp check && harness typecheck && fallow dead-code && bun test --parallel=4 --timeout=20000 src",
+		"check": "vp check && harness typecheck && fallow --only-analyses dead-code,architecture && bun test --parallel=4 --timeout=20000 src",
 		"build": "vp build && chmod +x dist/secondo",
 		"prepare": "vp config"
 	},
@@ -29,10 +29,10 @@
 		"valibot": "^1.5.0"
 	},
 	"devDependencies": {
-		"@celados/harness": "^0.3.10",
-		"@types/bun": "^1.4.4",
-		"fallow": "^3.59.1",
-		"tsrs": "^7.1.0",
+		"@celados/harness": "^0.5.1",
+		"@types/bun": "^1.5.0",
+		"fallow": "4.2.0",
+		"tsrs": "^7.1.2",
 		"vite-plus": "^1.12.0"
 	}
 }
