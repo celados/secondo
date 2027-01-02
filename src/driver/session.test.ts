@@ -173,7 +173,7 @@ const exec = (session: string, code: string, ...flags: string[]) =>
 describe.concurrent('exec', () => {
 	test('keeps bindings, and says what went wrong', async () => {
 		await exec('repl', 'const a = await Promise.resolve(2)')
-		expect((await exec('repl', 'console.log("a is"); a')).out).toBe('a is\n2')
+		expect((await exec('repl', 'console.log("a is"); a')).out).toBe('a is\n2\n')
 		const bad = await exec('repl', 'console.log("before"); nope()')
 		expect(bad.code).not.toBe(0)
 		expect(bad.out).toContain('before')
@@ -188,7 +188,7 @@ describe.concurrent('exec', () => {
 		await exec('stuck', 'const a = 1')
 		const stuck = await exec('stuck', 'while (true) {}', '--timeout_ms', '100')
 		expect(stuck.out).toContain('SESSION_LOST')
-		expect((await exec('stuck', 'typeof a')).out).toBe('undefined')
+		expect((await exec('stuck', 'typeof a')).out).toBe('undefined\n')
 	}, 15_000)
 
 	test('a cancelled script does not come back in the next call', async () => {
@@ -202,7 +202,9 @@ describe.concurrent('exec', () => {
 		)
 		expect(late.out).toContain('TIMED_OUT')
 		// Its next step finds its own call over, not this one.
-		expect((await exec('ghost', 'await sleep(600); ran')).out).toBe('TIMED_OUT')
+		expect((await exec('ghost', 'await sleep(600); ran')).out).toBe(
+			'TIMED_OUT\n',
+		)
 		await exec(
 			'ghost',
 			`let opened; try { await sleep(900) } catch {}
@@ -211,7 +213,7 @@ describe.concurrent('exec', () => {
 			'400',
 		)
 		expect((await exec('ghost', 'await sleep(200); opened')).out).toBe(
-			'TIMED_OUT',
+			'TIMED_OUT\n',
 		)
 	})
 
@@ -230,7 +232,7 @@ describe.concurrent('exec', () => {
 		await Bun.sleep(1_500)
 		child.kill()
 		const started = Date.now()
-		expect((await exec('hung', '"next"')).out).toBe('next')
+		expect((await exec('hung', '"next"')).out).toBe('next\n')
 		expect(Date.now() - started).toBeLessThan(10_000)
 	}, 20_000)
 
@@ -333,14 +335,14 @@ test.skipIf(!chromium)(
 		expect(asked).toContain('session.end')
 		lease!.destroy()
 		await Bun.sleep(100)
-		expect((await exec('gone', 'typeof app')).out).toBe('object')
+		expect((await exec('gone', 'typeof app')).out).toBe('object\n')
 
 		await exec('gone', open.replace('app', 'next'))
 		lease!.destroy()
 		await Bun.sleep(100)
 		const lost = await secondo(['capture.start', '--session', 'gone'])
 		expect(lost.out).toContain('Secondo.app went away')
-		expect((await exec('gone', 'typeof app')).out).toBe('undefined')
+		expect((await exec('gone', 'typeof app')).out).toBe('undefined\n')
 	},
 	30_000,
 )
@@ -356,7 +358,7 @@ async function until(what: () => unknown) {
 const begun = (session: string) => until(() => reports[session]!.at(-1)!.doing)
 /** Until it has ended, whoever calls gets the same answer; then a new one starts. */
 const anew = (session: string) =>
-	until(async () => (await exec(session, 'typeof app')).out === 'undefined')
+	until(async () => (await exec(session, 'typeof app')).out === 'undefined\n')
 
 const window = (name: string, page = 'shop.html') =>
 	`const ${name} = await secondo.open({ browser: { urls: ['./${page}'] }, size: { width: 1000, height: 700 }, pace: 'instant' })`
@@ -412,7 +414,7 @@ test.skipIf(!chromium).concurrent(
 		tell('closed', 'window.closed', { windowId: 7 })
 		await Bun.sleep(500)
 		expect((await exec('closed', 'capture.start()')).out).toContain('NO_WINDOW')
-		expect((await exec('closed', 'typeof app')).out).toBe('object')
+		expect((await exec('closed', 'typeof app')).out).toBe('object\n')
 		const { out } = await secondo(['capture.wait', '--id', take])
 		expect(out).toContain('status: ready')
 		expect(out).toContain('STOPPED_BY_USER')
@@ -438,7 +440,7 @@ test.concurrent('a session that does not listen is ended by signal, and only its
 	Bun.spawnSync(['pkill', '-USR2', '-f', `@session ${name}$`])
 	expect((await running).out).toContain('STOPPED_BY_USER')
 	expect((await film).out).not.toContain('STOPPED_BY_USER')
-	expect((await exec(name, '2')).out).toBe('2')
+	expect((await exec(name, '2')).out).toBe('2\n')
 }, 15_000)
 
 test.skipIf(!chromium).concurrent(
@@ -501,7 +503,7 @@ test.skipIf(!chromium).concurrent(
 		await Bun.sleep(500)
 		tell('theirs', 'window.closed', { windowId: 7 })
 		expect((await waiting).out).toContain('windows: 0')
-		expect((await exec('theirs', 'typeof app')).out).toBe('object')
+		expect((await exec('theirs', 'typeof app')).out).toBe('object\n')
 	},
 	30_000,
 )

@@ -66,24 +66,125 @@ export function charKey(char: string): Key | undefined {
 	}
 }
 
+const MODIFIER_NAMES = Object.keys(modifiers)
+const NAMED_KEY_NAMES = Object.keys(named)
+
+const KEY_ALIASES: Readonly<Record<string, string>> = {
+	return: 'Enter',
+	enter: 'Enter',
+	cr: 'Enter',
+	esc: 'Escape',
+	escape: 'Escape',
+	tab: 'Tab',
+	space: 'Space',
+	spacebar: 'Space',
+	backspace: 'Backspace',
+	bs: 'Backspace',
+	del: 'Delete',
+	delete: 'Delete (forward) or Backspace',
+	forwarddelete: 'Delete',
+	up: 'ArrowUp',
+	down: 'ArrowDown',
+	left: 'ArrowLeft',
+	right: 'ArrowRight',
+	home: 'Home',
+	end: 'End',
+	pageup: 'PageUp',
+	pgup: 'PageUp',
+	pagedown: 'PageDown',
+	pgdn: 'PageDown',
+}
+
+const MODIFIER_ALIASES: Readonly<Record<string, string>> = {
+	cmd: 'Meta',
+	command: 'Meta',
+	meta: 'Meta',
+	super: 'Meta',
+	ctrl: 'Control',
+	control: 'Control',
+	opt: 'Alt',
+	option: 'Alt',
+	alt: 'Alt',
+	shift: 'Shift',
+}
+
+/** US-layout shifted printable characters mapped to their unshifted physical key. */
+const SHIFTED_US_KEYS: Readonly<Record<string, string>> = {
+	'!': '1',
+	'@': '2',
+	'#': '3',
+	$: '4',
+	'%': '5',
+	'^': '6',
+	'&': '7',
+	'*': '8',
+	'(': '9',
+	')': '0',
+	_: '-',
+	'+': '=',
+	'{': '[',
+	'}': ']',
+	'|': '\\',
+	':': ';',
+	'"': "'",
+	'<': ',',
+	'>': '.',
+	'?': '/',
+	'~': '`',
+}
+
+const UNSHIFTED_NATIVE_CHARS = /^[a-z0-9\-=[\]\\;',./` ]$/
+
+const NATIVE_DRIVER_KEYS: Readonly<Record<string, string>> = {
+	Enter: 'return',
+	Tab: 'tab',
+	Escape: 'escape',
+	Backspace: 'delete',
+	Delete: 'forwarddelete',
+	Space: 'space',
+	' ': 'space',
+	ArrowUp: 'up',
+	ArrowDown: 'down',
+	ArrowLeft: 'left',
+	ArrowRight: 'right',
+	Home: 'home',
+	End: 'end',
+	PageUp: 'pageup',
+	PageDown: 'pagedown',
+}
+
+const NATIVE_MODIFIERS: Readonly<Record<string, string>> = {
+	Meta: 'cmd',
+	Shift: 'shift',
+	Alt: 'option',
+	Control: 'ctrl',
+}
+
+export const CANONICAL_KEYS_HINT = `Valid keys: a-z, 0-9, unshifted punctuation, or ${NAMED_KEY_NAMES.join(', ')} (modifiers: ${MODIFIER_NAMES.join(', ')}).`
+
+function invalidKeyMessage(badName: string): string {
+	const alias = KEY_ALIASES[badName.toLowerCase()]
+	const suggestion = alias ? ` Use \`${alias}\` instead.` : ''
+	return `\`${badName}\` is not a valid key.${suggestion} ${CANONICAL_KEYS_HINT}`
+}
+
 /** `Enter`, `a`, `Meta+a`, `Shift+Tab`. */
 export function parseChord(chord: string) {
 	const parts = chord === '+' ? ['+'] : chord.split('+')
 	const name = parts.pop()!
 	const held = parts.map((part) => {
-		if (!(part in modifiers))
+		if (!(part in modifiers)) {
+			const alias = MODIFIER_ALIASES[part.toLowerCase()]
+			const suggestion = alias ? ` Use \`${alias}\` instead.` : ''
 			throw new DriverError(
 				'INVALID_KEY',
-				`\`${part}\` is not a modifier; use ${Object.keys(modifiers).join(', ')}.`,
+				`\`${part}\` is not a valid modifier.${suggestion} Use ${MODIFIER_NAMES.join(', ')}.`,
 			)
+		}
 		return part
 	})
 	const key = named[name] ?? (name.length === 1 ? charKey(name) : undefined)
-	if (!key)
-		throw new DriverError(
-			'INVALID_KEY',
-			`\`${name}\` is not a key; use one character or ${Object.keys(named).join(', ')}.`,
-		)
+	if (!key) throw new DriverError('INVALID_KEY', invalidKeyMessage(name))
 	const command = held.includes('Meta') || held.includes('Control')
 	const edit = held.includes('Meta') ? editing[name.toLowerCase()] : undefined
 	return {
@@ -107,4 +208,40 @@ export function parseChord(chord: string) {
 				: {}),
 		},
 	}
+}
+
+/**
+ * Validates a chord for native macOS key dispatch at one canonical boundary
+ * and maps it to cua-driver's lower-layer key/modifier names.
+ */
+export function resolveNativeKey(chord: string): {
+	key: string
+	modifiers: string[]
+} {
+	const { held, name } = parseChord(chord)
+	const driverModifiers = held.map((modifier) => NATIVE_MODIFIERS[modifier]!)
+	if (name in NATIVE_DRIVER_KEYS) {
+		return { key: NATIVE_DRIVER_KEYS[name]!, modifiers: driverModifiers }
+	}
+	if (name in SHIFTED_US_KEYS) {
+		const baseKey = SHIFTED_US_KEYS[name]!
+		throw new DriverError(
+			'INVALID_KEY',
+			`\`${name}\` requires Shift on a US layout; use \`Shift+${baseKey}\` or \`app.type(${JSON.stringify(name)})\`. ${CANONICAL_KEYS_HINT}`,
+		)
+	}
+	if (/^[A-Z]$/.test(name)) {
+		const lower = name.toLowerCase()
+		if (held.length > 0) {
+			return { key: lower, modifiers: driverModifiers }
+		}
+		throw new DriverError(
+			'INVALID_KEY',
+			`\`${name}\` requires Shift; use \`Shift+${lower}\` or \`app.type(${JSON.stringify(name)})\`. ${CANONICAL_KEYS_HINT}`,
+		)
+	}
+	if (UNSHIFTED_NATIVE_CHARS.test(name)) {
+		return { key: name, modifiers: driverModifiers }
+	}
+	throw new DriverError('INVALID_KEY', invalidKeyMessage(name))
 }

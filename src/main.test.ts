@@ -254,3 +254,80 @@ test(
 	},
 	{ timeout: 10_000 },
 )
+
+test('secondo#2: every non-empty CLI stdout output terminates with a trailing newline', async () => {
+	// Stub browse relay returning text WITHOUT trailing newline (reproduces browse.guide & browse.exec)
+	const relayHome = await mkdtemp(join(tmpdir(), 'secondo-nl-'))
+	await writeFile(join(relayHome, 'relay-token'), 't0ken\n')
+	const stubRelay = Bun.serve({
+		port: 0,
+		async fetch(req) {
+			const url = new URL(req.url)
+			if (url.pathname === '/version')
+				return Response.json({
+					version: '0.3.1',
+					buildId: 'b',
+					instanceId: 'i',
+					startedAt: 's',
+					shutdownProtocol: 2,
+				})
+			if (url.pathname === '/instructions')
+				return Response.json({ instructions: 'relay instructions' })
+			if (url.pathname === '/tools')
+				return Response.json([
+					{ name: 'execute', description: 'Close tabs (`page.close()`).' },
+				])
+			if (url.pathname === '/tools/call') {
+				const body = (await req.json()) as {
+					name: string
+					arguments: Record<string, unknown>
+				}
+				if (body.name === 'tabs' && body.arguments.action === 'new')
+					return Response.json({ content: [], structuredContent: { tab: 7 } })
+				return Response.json({
+					content: [{ type: 'text', text: 'tab: 7\n\n"ok"' }],
+				})
+			}
+			return new Response('not found', { status: 404 })
+		},
+	})
+	try {
+		const env = {
+			...(await mac(WITH_BROWSE)),
+			SECONDO_HOME: relayHome,
+			OPENCODE_BROWSER_HOME: relayHome,
+			OPENCODE_BROWSER_PORT: String(stubRelay.port),
+		}
+		const runRelay = async (...args: string[]) => {
+			const proc = Bun.spawn([process.execPath, 'run', ENTRY, ...args], {
+				stderr: 'pipe',
+				env,
+			})
+			const [stdout, stderr, exitCode] = await Promise.all([
+				new Response(proc.stdout).text(),
+				new Response(proc.stderr).text(),
+				proc.exited,
+			])
+			return { stdout, stderr, exitCode }
+		}
+
+		for (const args of [
+			['guide'],
+			['browse.guide'],
+			['browse.exec', '--code', 'return "ok"'],
+			['status'],
+			['stop'],
+		]) {
+			const res = await runRelay(...args)
+			expect(res.exitCode, `${args.join(' ')}: ${res.stderr}`).toBe(0)
+			expect(res.stdout.length, args.join(' ')).toBeGreaterThan(0)
+			expect(
+				res.stdout.endsWith('\n'),
+				`missing \\n for ${args.join(' ')}`,
+			).toBe(true)
+		}
+	} finally {
+		await stubRelay.stop(true)
+		await rm(relayHome, { recursive: true, force: true })
+	}
+})
