@@ -245,3 +245,18 @@ export function resolveNativeKey(chord: string): {
 	}
 	throw new DriverError('INVALID_KEY', invalidKeyMessage(name))
 }
+
+/**
+ * Maps a single character to a canonical native key chord accepted by
+ * `resolveNativeKey`, or `undefined` if it cannot be typed via physical US
+ * keyboard chords (e.g. non-ASCII characters).
+ */
+export function charToNativeChord(char: string): string | undefined {
+	if (char === '\n') return 'Enter'
+	if (char === '\t') return 'Tab'
+	if (char === ' ') return 'Space'
+	if (/^[A-Z]$/.test(char)) return `Shift+${char.toLowerCase()}`
+	if (char in SHIFTED_US_KEYS) return `Shift+${SHIFTED_US_KEYS[char]!}`
+	if (UNSHIFTED_NATIVE_CHARS.test(char)) return char
+	return undefined
+}

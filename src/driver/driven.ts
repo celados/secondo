@@ -49,7 +49,14 @@ export class DrivenApp implements CaptureSource {
 		const [, , width, height] = window.frame
 		this.#hand = new Hand(window.windowId, { width, height }, pace)
 		this.#page = web && new Page(web.cdp, this.#hand, web.windowId)
-		this.#native = new Native(driver, this.#hand, window, Boolean(web), filming)
+		this.#native = new Native(
+			driver,
+			this.#hand,
+			window,
+			Boolean(web),
+			filming,
+			{ keystrokesOnly: opened.keystrokesOnly },
+		)
 		void opened.gone.then(() => (this.#gone = true))
 		// A target given by ref or by css has its name only once it is found.
 		this.#hand.onInput(({ message }) => {
@@ -69,6 +76,11 @@ export class DrivenApp implements CaptureSource {
 	}
 
 	// For scripts.
+
+	/** Window size in points (the coordinate space used by `{ x, y }` targets). */
+	get size() {
+		return { width: this.#hand.size.width, height: this.#hand.size.height }
+	}
 
 	/** `human` moves, types and scrolls as a person does; `instant` is for setting up. */
 	get pace() {

@@ -80,7 +80,9 @@ The session lasts as long as the window. Sign out before you close it.
 | `{ css: '#save' }`                                | in the page                                                                                                |
 | `{ in: target, at: { x: 0.2, y: 0.5 } }`          | a place inside an element, by fractions of its box: a canvas, a remote picture                             |
 | `{ tab: 'Pricing' }`, `{ tabGroup: 'Trips' }`     | the browser's tab strip                                                                                    |
-| `{ control: 'Reload', role? }`, `{ x, y }`        | the window itself, by name or in points from its top left                                                  |
+| `{ control: 'Reload', role? }`, `{ x, y }`        | the window itself, by name or in **window points** from its top left (not screenshot pixels)               |
+
+`{ x, y }` coordinates are **window points** from the window's top-left corner, **not** screenshot pixels. `app.screenshot()` caps the image's longer side at 1600 px (and Retina displays capture at 2x), so when a screenshot is e.g. 1600 px wide for a 1295 pt window, scale pixel coordinates by `app.size.width / screenshotWidth` (e.g. `px * 1295 / 1600`) before passing `{ x, y }`.
 
 Nothing found, or more than one: the error lists what there is. A target is
 waited for up to 5 s, and one in a page is scrolled into view with the wheel.
@@ -91,6 +93,7 @@ Page targets mean the tab in view: after `app.click({ tab })`, that one.
 ## Acting
 
 ```ts
+app.size                                  // `{ width, height }` in window points (for `{ x, y }`)
 app.snapshot({ of?: 'page' | 'window' })  // text of what can be acted on now
 app.screenshot()                          // prints `image: <path>`, the whole window
 app.click(target, { count?, button? })
@@ -110,7 +113,10 @@ sleep(ms)
 ```
 
 A native app takes `snapshot`, `screenshot`, `click`, `waitFor`, `type`, `press`,
-`scroll` without a target, and `close`; the rest is for pages.
+`scroll` without a target, and `close`; the rest is for pages. In Flutter macOS
+apps `app.type()` sends printable ASCII via keystrokes (non-ASCII fails with
+`TYPE_UNSUPPORTED`); in other native apps `app.type()` fails with
+`TYPE_NOT_DELIVERED` if the driver cannot confirm the text landed.
 
 `await` every action. They run one at a time, and only while the call that
 started them runs. Between calls a covered page may stand still, unless it is

@@ -8,7 +8,11 @@ import type { Hand } from './hand.ts'
 
 import { DriverError, pick } from './errors.ts'
 import { hostMs } from './host-clock.ts'
-import { CANONICAL_KEYS_HINT, resolveNativeKey } from './keys.ts'
+import {
+	CANONICAL_KEYS_HINT,
+	charToNativeChord,
+	resolveNativeKey,
+} from './keys.ts'
 import { FIND_MS, eventually } from './wait.ts'
 
 export type NativeTarget =
@@ -44,9 +48,11 @@ type WindowState = {
 }
 type ActionResult = {
 	effect: string
+	route?: string | null
 	sent_at_us?: number | null
 	summary?: string | null
 	hint?: string | null
+	escalation?: { reason?: string; target?: string } | null
 	error?: { code: string; hint?: string | null } | null
 }
 
@@ -143,6 +149,7 @@ export class Native {
 		private readonly browser: boolean,
 		/** While filming, input whose send time is unknown is refused. */
 		private readonly filming: () => boolean,
+		private readonly options: { keystrokesOnly?: boolean } = {},
 	) {}
 
 	get #target() {
@@ -361,15 +368,52 @@ export class Native {
 
 	async type(text: string, options: { enter?: boolean }, signal: AbortSignal) {
 		this.#timed('Typing')
+		if (this.options.keystrokesOnly) {
+			const normalized = text.replace(/\r\n?/g, '\n')
+			const chords: string[] = []
+			const unsupported: string[] = []
+			for (const ch of normalized) {
+				const chord = charToNativeChord(ch)
+				if (!chord) unsupported.push(ch)
+				else chords.push(chord)
+			}
+			if (unsupported.length > 0) {
+				const sample = [...new Set(unsupported)]
+					.slice(0, 6)
+					.map((ch) => JSON.stringify(ch))
+					.join(', ')
+				throw new DriverError(
+					'TYPE_UNSUPPORTED',
+					`This Flutter macOS app ignores background Accessibility text insertion, so app.type() sends physical US keystrokes and cannot type non-ASCII character(s): ${sample}. Use printable ASCII with app.type() or send supported chords with app.press().`,
+				)
+			}
+			for (const chord of chords) {
+				signal.throwIfAborted()
+				await this.press(chord, signal)
+			}
+			if (options.enter) await this.press('Enter', signal)
+			return
+		}
 		const driver = await this.driver()
 		signal.throwIfAborted()
-		this.#check(
-			await driver.call<ActionResult>('type_text', {
-				target: this.#target,
-				text,
-				session: SESSION,
-			}),
-		)
+		const result = await driver.call<ActionResult>('type_text', {
+			target: this.#target,
+			text,
+			session: SESSION,
+		})
+		this.#check(result)
+		if (
+			result.effect === 'partial' ||
+			result.effect === 'suspected_noop' ||
+			(result.effect === 'unverifiable' &&
+				result.escalation?.reason === 'delivery_failed')
+		) {
+			const detail = [result.summary, result.hint].filter(Boolean).join(' ')
+			throw new DriverError(
+				'TYPE_NOT_DELIVERED',
+				`${detail || 'Text did not land in the window.'} Click the input field to focus it first, or send ASCII characters individually with app.press('a') / app.press('Shift+;').`,
+			)
+		}
 		if (options.enter) await this.press('Enter', signal)
 	}
 
