@@ -1,12 +1,19 @@
-import { ArgcError, createClient, verify } from '@celados/argc'
+import {
+	ArgcError,
+	createClient,
+	DOC_INDEX_VERSION,
+	verify,
+} from '@celados/argc'
+import { verifyDocs } from '@celados/argc/verify'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { Providers } from './providers.ts'
 
+import { secondo } from './index.ts'
 import { router } from './router.ts'
 
 // The release artifact, a private build of it: never the shared
@@ -68,6 +75,22 @@ test('router schema, positionals, and examples pass verify()', async () => {
 	const result = await verify(router, { name: 'secondo' })
 	expect(result.commands).toBe(15)
 })
+
+for (const found of [WITH_BROWSE, { browse: false }])
+	test(`compiled doc index is v2 and passes verifyDocs(): ${JSON.stringify(found)}`, async () => {
+		const app = secondo(found)
+		const index = await app.docIndex()
+		expect(DOC_INDEX_VERSION).toBe(2)
+		expect(index.version).toBe(DOC_INDEX_VERSION)
+		const files: Record<string, string> = {
+			'secondo.md': await readFile(join(ROOT, 'src/docs/secondo.md'), 'utf8'),
+			...(found.browse && {
+				'browse.md': await readFile(join(ROOT, 'src/docs/browse.md'), 'utf8'),
+			}),
+		}
+		const violations = await verifyDocs({ files, index, cli: 'secondo' })
+		expect(violations).toEqual([])
+	})
 
 for (const found of [WITH_BROWSE, { browse: false }])
 	test(`names browse only where it is: ${JSON.stringify(found)}`, async () => {
