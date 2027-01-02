@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+
 import type { AppLease } from './app.ts'
 import type { Cdp } from './cdp.ts'
 
@@ -23,10 +26,23 @@ export type Opened = {
 	window: HostWindow
 	/** Set for an isolated browser. */
 	web?: { cdp: Cdp; windowId: number }
+	/**
+	 * True for Flutter macOS apps, whose hidden NSTextView accepts AXSelectedText
+	 * and echoes AXValue without notifying Flutter's Dart engine.
+	 */
+	keystrokesOnly?: boolean
 	gone: Promise<void>
 	close(): Promise<void>
 	/** A person has closed the window; `gone` follows. */
 	lost(): void
+}
+
+/** Flutter macOS bundles always embed FlutterMacOS.framework inside Contents/Frameworks. */
+export function isFlutterAppBundle(launchPath?: string | null): boolean {
+	return Boolean(
+		launchPath &&
+		existsSync(join(launchPath, 'Contents/Frameworks/FlutterMacOS.framework')),
+	)
 }
 
 const windowsOf = async (lease: AppLease, pid: number) =>
@@ -138,7 +154,12 @@ export async function openApp(
 	signal: AbortSignal,
 ): Promise<Opened> {
 	const { apps } = await driver.call<{
-		apps: { name: string; bundle_id?: string; pid?: number }[]
+		apps: {
+			name: string
+			bundle_id?: string
+			pid?: number
+			launch_path?: string
+		}[]
 	}>('list_apps', {})
 	const wanted = options.app.toLowerCase()
 	const app = apps.find(
@@ -186,7 +207,8 @@ export async function openApp(
 			})
 		// The app may have other windows by now, of the person or of another session.
 		const { promise: gone, resolve: lost } = Promise.withResolvers<void>()
-		return { window, gone, close, lost }
+		const keystrokesOnly = isFlutterAppBundle(app.launch_path)
+		return { window, keystrokesOnly, gone, close, lost }
 	} catch (error) {
 		await close()
 		throw error
