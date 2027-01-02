@@ -40,7 +40,7 @@ const session = v.optional(
 const code = v.pipe(v.string(), v.minLength(1))
 const timeout_ms = v.optional(v.pipe(v.number(), v.integer(), v.minValue(1)))
 
-const base = defineBase({
+const baseRaw = defineBase({
 	jsonSchema: toStandardJsonSchema,
 	mapError: (error) =>
 		error instanceof RelayError ||
@@ -49,6 +49,40 @@ const base = defineBase({
 			? domainError(error.code, error.message)
 			: undefined,
 })
+
+function ensureTrailingNewline<T>(value: T): T {
+	if (typeof value === 'string' && value.length > 0 && !value.endsWith('\n')) {
+		return `${value}\n` as T
+	}
+	return value
+}
+
+/**
+ * Unified output layer: every non-empty plain-text command result terminates
+ * with a trailing newline so chained shell commands never glue onto the same line.
+ */
+function withTrailingNewline<B extends typeof baseRaw>(builder: B): B {
+	return {
+		input(fields: Parameters<B['input']>[0]) {
+			return withTrailingNewline(builder.input(fields) as unknown as B)
+		},
+		provide(fn: Parameters<B['provide']>[0]) {
+			return withTrailingNewline(builder.provide(fn) as unknown as B)
+		},
+		command(spec: unknown, handler: (args: unknown) => unknown) {
+			return (
+				builder.command as (
+					spec: unknown,
+					handler: (args: unknown) => unknown,
+				) => unknown
+			)(spec, async (args: unknown) =>
+				ensureTrailingNewline(await handler(args)),
+			)
+		},
+	} as unknown as B
+}
+
+const base = withTrailingNewline(baseRaw)
 const sessionCmd = base.input({ session })
 
 const runtimeError = (text: string) =>

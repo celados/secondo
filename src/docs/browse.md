@@ -19,7 +19,10 @@ EOF
 
 Run `secondo browse.guide` before the first call. It prints the relay's own
 documentation, read live; it is the source of truth for `page`, `snapshot()`,
-`ref()`, `handoff()` and the rest. Use only APIs it documents.
+`ref()`, `handoff()` and the rest. Use only APIs it documents. `addInitScript()`
+is not supported in `browse.exec`, and `page.evaluate()` runs in the extension's
+isolated world (it cannot intercept main-world globals or run before page
+scripts); use `secondo exec` when you need main-world evaluation.
 
 ## Tabs and browsers
 

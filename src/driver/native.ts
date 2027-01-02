@@ -8,7 +8,7 @@ import type { Hand } from './hand.ts'
 
 import { DriverError, pick } from './errors.ts'
 import { hostMs } from './host-clock.ts'
-import { parseChord } from './keys.ts'
+import { CANONICAL_KEYS_HINT, resolveNativeKey } from './keys.ts'
 import { FIND_MS, eventually } from './wait.ts'
 
 export type NativeTarget =
@@ -375,17 +375,28 @@ export class Native {
 
 	async press(chord: string, signal: AbortSignal) {
 		this.#timed('A key')
-		const { held, name } = parseChord(chord)
+		const { key, modifiers } = resolveNativeKey(chord)
 		const driver = await this.driver()
 		signal.throwIfAborted()
-		this.#check(
-			await driver.call<ActionResult>('press_key', {
-				target: this.#target,
-				key: KEYS[name] ?? name.toLowerCase(),
-				modifiers: held.map((modifier) => MODIFIERS[modifier]!),
-				session: SESSION,
-			}),
-		)
+		const result = await driver.call<ActionResult>('press_key', {
+			target: this.#target,
+			key,
+			modifiers,
+			session: SESSION,
+		})
+		if (
+			result.effect === 'refused' &&
+			(result.error?.code?.toUpperCase() === 'INVALID_KEY' ||
+				/unknown key|invalid key|forwarddelete/i.test(
+					`${result.summary ?? ''} ${result.error?.hint ?? result.hint ?? ''}`,
+				))
+		) {
+			throw new DriverError(
+				'INVALID_KEY',
+				`Key \`${chord}\` was rejected by the native driver. ${CANONICAL_KEYS_HINT}`,
+			)
+		}
+		this.#check(result)
 	}
 
 	async scroll(by: { dx?: number; dy?: number }, signal: AbortSignal) {
@@ -412,21 +423,3 @@ export class Native {
 
 /** One label per process: tokens resolve only in the session that read them. */
 export const SESSION = `secondo-${process.pid}`
-
-const KEYS: Record<string, string> = {
-	Enter: 'return',
-	ArrowUp: 'up',
-	ArrowDown: 'down',
-	ArrowLeft: 'left',
-	ArrowRight: 'right',
-	PageUp: 'pageup',
-	PageDown: 'pagedown',
-	Backspace: 'delete',
-	Delete: 'forwarddelete',
-}
-const MODIFIERS: Record<string, string> = {
-	Meta: 'cmd',
-	Shift: 'shift',
-	Alt: 'option',
-	Control: 'ctrl',
-}

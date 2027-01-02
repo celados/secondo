@@ -503,3 +503,48 @@ test('unwritable browse dir fails immediately instead of hanging in the lock loo
 		await rm(roHome, { recursive: true, force: true })
 	}
 })
+
+test('secondo#3: browse.exec rewrites misleading addInitScript() hint to explain isolated-world limitation', async () => {
+	reply = () =>
+		text(
+			'tab: 55\n\nError: page.addInitScript() is not supported: pages could see it; run page.evaluate() after navigating instead',
+			true,
+		)
+	const output = await browse.exec('init-script', {
+		code: 'await page.addInitScript(() => {})',
+		tab: 55,
+	})
+	expect(output.isError).toBe(true)
+	expect(output.text).not.toContain('run page.evaluate() after navigating')
+	expect(output.text).toMatch(/isolated world/i)
+	expect(output.text).toMatch(/main[- ]world/i)
+	expect(output.text).toContain('secondo exec')
+})
+
+test('secondo#2 & #3: browseGuide documents addInitScript / isolated-world boundary', async () => {
+	const { browseGuide } = await import('../guides.ts')
+	const guideServer = Bun.serve({
+		port: 0,
+		fetch(req) {
+			const url = new URL(req.url)
+			if (url.pathname === '/version') return Response.json(browseVersion)
+			if (url.pathname === '/instructions')
+				return Response.json({ instructions: 'relay instructions' })
+			if (url.pathname === '/tools')
+				return Response.json([
+					{ name: 'execute', description: 'Close tabs (`page.close()`).' },
+				])
+			return new Response('not found', { status: 404 })
+		},
+	})
+	const prevPort = process.env.OPENCODE_BROWSER_PORT
+	process.env.OPENCODE_BROWSER_PORT = String(guideServer.port)
+	try {
+		const doc = await browseGuide()
+		expect(doc).toContain('addInitScript')
+		expect(doc).toMatch(/isolated world/i)
+	} finally {
+		process.env.OPENCODE_BROWSER_PORT = prevPort
+		await guideServer.stop(true)
+	}
+})

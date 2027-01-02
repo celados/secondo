@@ -286,6 +286,20 @@ function forget(memory: Memory, tab: TabId) {
 	}
 }
 
+function rewriteUnsupportedHints(text: string): string {
+	let out = text
+	out = out.replace(
+		/(?:page|context)\.addInitScript\(\)[^\n]*run page\.evaluate\(\) after navigating instead[^\n]*/gu,
+		'addInitScript() is not supported in browse.exec. Do not retry with page.evaluate() to intercept main-world globals or run before page scripts: page.evaluate() runs in the extension’s isolated world after navigation. Use `secondo exec` (isolated browser with full CDP control) for main-world evaluation.',
+	)
+	out = out.replace(
+		/(?:page\.expose(?:Function|Binding))\(\)[^\n]*read page state with page\.evaluate\(\) instead[^\n]*/gu,
+		(match) =>
+			`${match.replace(/read page state with page\.evaluate\(\) instead/u, 'note that page.evaluate() runs in the extension’s isolated world and cannot access main-world JS bindings; use `secondo exec` if you need main-world access')}`,
+	)
+	return out
+}
+
 async function render(
 	session: string,
 	output: ToolOutput,
@@ -293,7 +307,10 @@ async function render(
 	const lines: string[] = []
 	let savedImage = false
 	for (const item of output.content) {
-		if (item.type === 'text') lines.push(item.text)
+		if (item.type === 'text')
+			lines.push(
+				output.isError ? rewriteUnsupportedHints(item.text) : item.text,
+			)
 		else if (item.type === 'image') {
 			lines.push(`image: ${await saveShot(shotsDir(), session, item)}`)
 			savedImage = true
